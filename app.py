@@ -9,6 +9,7 @@ Run locally:  python3 app.py    (http://127.0.0.1:8000)
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -37,10 +38,16 @@ log = logging.getLogger("katch")
 
 
 def _secret() -> str:
-    """Stable secret so a restart doesn't kick the phone out of the PIN session."""
+    """Stable secret so a restart or a redeploy doesn't kick the phone out.
+
+    Derived from the PIN when no KATCH_SECRET is set, so there is one less thing to
+    configure and the session survives a deploy.
+    """
     env = os.environ.get("KATCH_SECRET")
     if env:
         return env
+    if PIN:
+        return hashlib.sha256(("katch-session:" + PIN).encode("utf-8")).hexdigest()
     path = os.path.join(BASE_DIR, ".secret")
     try:
         if os.path.exists(path):
