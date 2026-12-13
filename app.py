@@ -513,8 +513,23 @@ def sweeper() -> None:
                     jobs.pop(job_id, None)
 
 
-threading.Thread(target=worker, daemon=True, name="katch-worker").start()
-threading.Thread(target=sweeper, daemon=True, name="katch-sweeper").start()
+_bg_started = False
+_bg_lock = threading.Lock()
+
+
+def ensure_background():
+    """Start the queue worker inside the process that actually serves requests.
+
+    Import-time threads do not survive a server that forks workers (gunicorn does),
+    so the first request starts them. Without this a job sits in the queue forever.
+    """
+    global _bg_started
+    with _bg_lock:
+        if _bg_started:
+            return
+        _bg_started = True
+        threading.Thread(target=worker, daemon=True, name="katch-worker").start()
+        threading.Thread(target=sweeper, daemon=True, name="katch-sweeper").start()
 
 # ------------------------------------------------------------------- routes
 
@@ -532,6 +547,7 @@ def unlocked() -> bool:
 
 @app.route("/")
 def index():
+    ensure_background()
     if not unlocked():
         return Response(PIN_HTML.replace("__ERROR__", ""), mimetype="text/html")
     return Response(INDEX_HTML, mimetype="text/html")
@@ -550,6 +566,7 @@ def unlock():
 
 @app.post("/api/fetch")
 def api_fetch():
+    ensure_background()
     if not unlocked():
         return jsonify({"error": "locked"}), 401
     url = extract_url((request.get_json(silent=True) or {}).get("url", ""))
@@ -562,6 +579,7 @@ def api_fetch():
 
 @app.get("/api/job/<job_id>")
 def api_job(job_id: str):
+    ensure_background()
     if not unlocked():
         return jsonify({"error": "locked"}), 401
     job = get_job(job_id)
@@ -589,6 +607,7 @@ def download(job_id: str):
 
 @app.get("/healthz")
 def healthz():
+    ensure_background()
     return jsonify({"ok": True, "ffmpeg": bool(FFMPEG), "cookies": bool(COOKIE_FILE)})
 
 
